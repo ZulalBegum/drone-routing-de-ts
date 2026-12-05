@@ -6,9 +6,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
-from hybrid import Problem, run, details
+from model import Problem, details
+import hybrid
+import dsde
 
-st.title("Two-Echelon Truck–Drone Routing – DE + Tabu Search")
+COLORS = {"DE": "tab:green", "DE-TS": "tab:blue", "DSDE (article)": "tab:red"}
+
+st.title("Two-Echelon Truck–Drone Routing: DE + Tabu Search")
 
 # ---------------- 1) INPUTS (sidebar)
 with st.sidebar:
@@ -17,28 +21,37 @@ with st.sidebar:
     instance = st.selectbox("Instance (article benchmark)", names, index=names.index("Ca1-2,3,15"))
     budget = st.slider("Evaluation budget", 500, 5000, 2000, step=500)
     seed = st.number_input("Seed", value=0)
+    with_dsde = st.checkbox("Also run the article's DSDE (slower)", value=False)
+    st.caption("DE and DE-TS take about 1 minute on 100-customer instances; with DSDE about 2.5 minutes.")
     start = st.button("Run")
 
 # ---------------- 2) RUN
 if start:
     p = Problem(f"data/{instance}.csv")
-    with st.spinner("Running DSDE and DE-TS..."):
-        st.session_state["p"] = p
-        st.session_state["DSDE"] = run(p, budget=budget, hybrid=False, seed=int(seed))
-        st.session_state["DE-TS"] = run(p, budget=budget, hybrid=True, seed=int(seed))
+    results = {}
+    with st.spinner("Running..."):
+        results["DE"] = hybrid.run(p, budget=budget, hybrid=False, seed=int(seed))     # our DE
+        results["DE-TS"] = hybrid.run(p, budget=budget, hybrid=True, seed=int(seed))   # our proposed hybrid
+        if with_dsde:
+            results["DSDE (article)"] = dsde.run(p, budget=budget, seed=int(seed))     # article's algorithm
+    st.session_state["p"] = p
+    st.session_state["results"] = results
 
 if "p" not in st.session_state:
     st.info("Choose an instance on the left and press Run.")
     st.stop()
 p = st.session_state["p"]
+results = st.session_state["results"]
 st.caption(f"{p.name}: {p.n} customers, {p.S} satellites, {p.P} depots")
 
 # ---------------- 3) PARETO PLOT
 fig, ax = plt.subplots()
-for name, color in [("DSDE", "tab:red"), ("DE-TS", "tab:blue")]:
-    F = np.array(sorted(f.tolist() for f, _ in st.session_state[name]))
-    ax.step(F[:, 0], F[:, 1], where="post", color=color, alpha=0.4)
-    ax.scatter(F[:, 0], F[:, 1], color=color, label=f"{name} ({len(F)} solutions)")
+for name, archive in results.items():
+    if not archive:
+        continue
+    F = np.array(sorted(f.tolist() for f, _ in archive))
+    ax.step(F[:, 0], F[:, 1], where="post", color=COLORS[name], alpha=0.4)
+    ax.scatter(F[:, 0], F[:, 1], color=COLORS[name], label=f"{name} ({len(F)} solutions)")
 ax.set_xlabel("f1 - dispatch cost ($)")
 ax.set_ylabel("f2 - operational cost ($)")
 ax.legend()
@@ -46,8 +59,11 @@ st.pyplot(fig)
 
 # ---------------- 4) SOLUTION SELECTION
 st.subheader("Solution details")
-algo = st.selectbox("Algorithm", ["DE-TS", "DSDE"])
-archive = sorted(st.session_state[algo], key=lambda a: a[0][0])
+algo = st.selectbox("Algorithm", [a for a in ["DE-TS", "DE", "DSDE (article)"] if a in results])
+archive = sorted(results[algo], key=lambda a: a[0][0])
+if not archive:
+    st.warning(f"{algo} found no feasible solution in this run. Try another seed or a larger budget.")
+    st.stop()
 labels = [f"#{i}: f1={f[0]:.2f}, f2={f[1]:.3f}, drones={len(sol)}" for i, (f, sol) in enumerate(archive)]
 choice = st.selectbox("Pareto solution", range(len(archive)), format_func=lambda i: labels[i])
 f, solution = archive[choice]

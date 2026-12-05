@@ -1,171 +1,28 @@
-# Two-echelon vehicle-drone routing with load-dependent drones and time windows (2E-VRPLDTW)
-# Problem from: Yu et al. (2027), Transportation Research Part E 217, 105195
+# Our method: a DSDE-inspired Differential Evolution (DE) and its hybrid with a Pareto Tabu Search (DE-TS)
+# for the problem of Yu et al. (2027), Transportation Research Part E 217, 105195 (model in model.py).
 #
-# Method:     DSDE + Pareto Tabu Search hybrid (DE-TS)            -> run(p, hybrid=True)
-# Benchmark:  DSDE (our re-implementation of the article's DSDE)  -> run(p, hybrid=False)
+#   run(p, hybrid=False) -> DE     : our DE (ideas taken from the article's DSDE, own encoding and decoder)
+#   run(p, hybrid=True)  -> DE-TS  : DE + memory-based Pareto Tabu Search          (OUR PROPOSED METHOD)
 #
-# 1st echelon: trucks carry delivery parcels from a depot to satellites.
-# 2nd echelon: drones leave a satellite, serve customers (delivery or pickup) inside their
-#              time windows, and return to the satellite nearest to their last customer.
+# The article's own algorithm is in dsde.py (ported from the authors' code); it is used for comparison only.
 #
-# f1 = dispatch cost    = 12.5 * trucks + 3.36 * drone trips
-# f2 = operational cost = 0.1286 * truck km + 0.001 * drone energy (Wh)
-# Hard constraints (always kept): drone payload <= 10 kg, drone energy <= 550 Wh
-# Soft constraint (CV, must be 0 at the end): time windows (total lateness in minutes)
-
-import csv
-from itertools import permutations
+# Taken from DSDE: decision-space niche constrained dominance (DSDN-CDP), dynamic constraint tolerance (epsilon),
+#                  elite-guided / elite-attracted operator, DE/rand/1 with CR = 1 and F = 0.5.
+# Different from DSDE: one key per customer for the satellite and one for the visiting order (DSDE uses 10 strategy
+#                  weights), cheapest feasible insertion with the REAL time windows and truck arrival times
+#                  (DSDE widens the windows), a gene that trades drones (f1) against energy (f2).
 
 import numpy as np
 
-TRUCK_COST, DRONE_COST = 12.5, 3.36
-TRUCK_KM_COST, ENERGY_COST = 0.1286, 0.001
-TRUCK_CAP, DRONE_CAP = 100.0, 10.0       # kg
-DRONE_WEIGHT, BATTERY = 5.0, 550.0       # kg, Wh
-TRUCK_SPEED, DRONE_SPEED = 30.0, 10.0    # km/h
-POWER_C = 9.81 ** 3 / np.sqrt(2 * 1.225 * np.pi * 10 ** 2 * 4)   # power constant (as in the authors' code)
-K_SAT = 2                                # a customer is launched from one of its 2 nearest OPEN satellites
+from model import (Problem, truck_routes, delivery_loads, drone_trip, evaluate, details, dominates,
+                   add_to_archive, hypervolume, BATTERY, DRONE_CAP)
 
-
-# ------------------------------------------------------------------ PROBLEM
-class Problem:
-    def __init__(self, path):
-        rows = list(csv.DictReader(open(path, encoding="utf-8")))
-        dep = [r for r in rows if r["type"] == "depot"]
-        sat = [r for r in rows if r["type"] == "sat"]
-        cus = [r for r in rows if r["type"] == "cust"]
-        xy = lambda rs: np.array([[float(r["latitude"]), float(r["longitude"])] for r in rs]) / 10  # km
-        self.name = path.replace("\\", "/").split("/")[-1].replace(".csv", "")
-        self.depots, self.sats, self.customers = xy(dep), xy(sat), xy(cus)
-        self.demand = np.array([float(r["demand"]) for r in cus]) / 10                      # kg
-        self.pickup = np.array([r["customer type"] == "pickup" for r in cus])
-        self.e = np.array([float(r["start TW"]) for r in cus])                              # minutes
-        self.l = np.array([float(r["end TW"]) for r in cus])
-        self.service_sat = np.array([float(r["service time"]) for r in sat])
-        self.service = np.array([float(r["service time"]) for r in cus])
-        self.n, self.S, self.P = len(cus), len(sat), len(dep)
-
-        dist = lambda A, B: np.linalg.norm(A[:, None] - B[None, :], axis=2)
-        self.d_cc = dist(self.customers, self.customers)
-        self.d_cs = dist(self.customers, self.sats)
-        self.d_ds = dist(self.depots, self.sats)
-        self.d_ss = dist(self.sats, self.sats)
-        self.sat_order = np.argsort(self.d_cs, axis=1)          # satellites from nearest to farthest
-        self.return_sat = self.sat_order[:, 0]                  # drone returns to nearest satellite
-        self.truck_cache = {}
-
-
-def power(load):
-    """Drone power (W) with a given payload (kg)."""
-    return (DRONE_WEIGHT + load) ** 1.5 * POWER_C
-
-
-# ------------------------------------------------------------------ 1st ECHELON (trucks)
-def truck_routes(p, loads):
-    """Delivery load per satellite -> (number of trucks, km, satellite ready times, routes).
-    Fewest trucks first, then shortest distance (same rule as the authors' code)."""
-    used = tuple(s for s in range(p.S) if loads[s] > 1e-9)
-    key = (used, round(sum(loads), 6) <= TRUCK_CAP)
-    if key in p.truck_cache:
-        return p.truck_cache[key]
-    groups = [list(used)] if key[1] else first_fit(used, loads)
-    trucks, km, routes = 0, 0.0, []
-    for g in groups:
-        best = None
-        for d in range(p.P):
-            for order in permutations(g):
-                km_r = p.d_ds[d, order[0]] + sum(p.d_ss[a, b] for a, b in zip(order[:-1], order[1:])) \
-                    + p.d_ds[d, order[-1]]
-                if best is None or km_r < best[0]:
-                    best = (km_r, d, order)
-        trucks += 1
-        km += best[0]
-        routes.append((best[1], list(best[2])))
-    ready = np.zeros(p.S)                         # time a satellite can launch drones (minutes)
-    for d, order in routes:
-        t = 60 * p.d_ds[d, order[0]] / TRUCK_SPEED
-        for i, s in enumerate(order):
-            if i > 0:
-                t += p.service_sat[order[i - 1]] + 60 * p.d_ss[order[i - 1], s] / TRUCK_SPEED
-            ready[s] = t + p.service_sat[s]
-    p.truck_cache[key] = (trucks, km, ready, routes)
-    return p.truck_cache[key]
-
-
-def first_fit(used, loads):
-    groups, room = [], []
-    for s in sorted(used, key=lambda s: -loads[s]):
-        for g in range(len(groups)):
-            if loads[s] <= room[g]:
-                groups[g].append(s); room[g] -= loads[s]; break
-        else:
-            groups.append([s]); room.append(TRUCK_CAP - loads[s])
-    return groups
-
-
-# ------------------------------------------------------------------ 2nd ECHELON (drones)
-def drone_trip(p, sat, route, ready):
-    """Simulates one drone trip. Returns (energy Wh, lateness min, max payload kg, max wait min).
-    Take-off is delayed so the drone does not hover before the first customer."""
-    load = sum(p.demand[c] for c in route if not p.pickup[c])      # delivery parcels loaded at start
-    max_load, max_wait = load, 0.0
-    c = route[0]
-    fly = 60 * p.d_cs[c, sat] / DRONE_SPEED
-    t = max(ready, p.e[c] - fly) + fly
-    energy = power(load) * fly / 60
-    late = max(0.0, t - p.l[c])
-    t = max(t, p.e[c]) + p.service[c]
-    load += p.demand[c] if p.pickup[c] else -p.demand[c]
-    max_load = max(max_load, load)
-    for a, b in zip(route[:-1], route[1:]):
-        fly = 60 * p.d_cc[a, b] / DRONE_SPEED
-        t += fly
-        wait = max(0.0, p.e[b] - t)                                 # hover until time window opens
-        energy += power(load) * (fly + wait) / 60
-        late += max(0.0, t - p.l[b])
-        max_wait = max(max_wait, wait)
-        t = max(t, p.e[b]) + p.service[b]
-        load += p.demand[b] if p.pickup[b] else -p.demand[b]
-        max_load = max(max_load, load)
-    last = route[-1]
-    energy += power(load) * (60 * p.d_cs[last, p.return_sat[last]] / DRONE_SPEED) / 60
-    return energy, late, max_load, max_wait
+K_SAT = 2   # a customer is launched from one of its 2 nearest OPEN satellites
 
 
 def trip_ok(p, sat, route, ready):
     e, late, load, wait = drone_trip(p, sat, route, ready)
     return e <= BATTERY + 1e-9 and load <= DRONE_CAP + 1e-9
-
-
-def delivery_loads(p, sol):
-    loads = np.zeros(p.S)
-    for sat, route in sol:
-        loads[sat] += sum(p.demand[c] for c in route if not p.pickup[c])
-    return loads
-
-
-def evaluate(p, sol):
-    """sol = [[launch satellite, [customers]], ...]  ->  (objectives [f1, f2], CV = total lateness)"""
-    trucks, km, ready, _ = truck_routes(p, delivery_loads(p, sol))
-    energy, late = 0.0, 0.0
-    for sat, route in sol:
-        e, lt, _, _ = drone_trip(p, sat, route, ready[sat])
-        energy += e
-        late += lt
-    f1 = TRUCK_COST * trucks + DRONE_COST * len(sol)
-    f2 = TRUCK_KM_COST * km + ENERGY_COST * energy
-    return np.array([f1, f2]), late
-
-
-def details(p, sol):
-    """Everything the user interface needs to draw and list a solution."""
-    trucks, km, ready, troutes = truck_routes(p, delivery_loads(p, sol))
-    drones = []
-    for sat, route in sol:
-        e, late, load, _ = drone_trip(p, sat, route, ready[sat])
-        drones.append(dict(sat=sat, route=route, end_sat=int(p.return_sat[route[-1]]),
-                           energy=e, lateness=late, max_load=load))
-    return dict(truck_routes=troutes, truck_km=km, drones=drones)
 
 
 # ------------------------------------------------------------------ DECODING (random keys)
@@ -247,37 +104,11 @@ def encode(p, sol, rng):
 
 
 # ------------------------------------------------------------------ PARETO TOOLS
-def dominates(a, b):
-    return np.all(a <= b) and np.any(a < b)
-
-
 def cdp(fa, ca, fb, cb):
     """Constrained dominance: smaller violation wins, equal violation -> Pareto dominance."""
     if abs(ca - cb) > 1e-9:
         return ca < cb
     return dominates(fa, fb)
-
-
-def add_to_archive(archive, f, sol, cv):
-    """Archive of FEASIBLE non-dominated solutions: [(f, sol), ...]"""
-    if cv > 1e-9:
-        return False
-    for g, _ in archive:
-        if np.all(g <= f):
-            return False
-    archive[:] = [(g, s) for g, s in archive if not dominates(f, g)] + [(f, sol)]
-    return True
-
-
-def hypervolume(F, ref=(1.1, 1.1)):
-    """Hypervolume of a normalized 2-objective front (higher = better)"""
-    F = sorted(tuple(f) for f in F if f[0] < ref[0] and f[1] < ref[1])
-    hv, prev_y = 0.0, ref[1]
-    for x, y in F:
-        if y < prev_y:
-            hv += (ref[0] - x) * (prev_y - y)
-            prev_y = y
-    return hv
 
 
 # ------------------------------------------------------------------ TABU SEARCH
@@ -373,10 +204,10 @@ def tabu_search(p, start, archive, counter, rng, iterations=10, n_neighbors=15):
     return cur, f_cur, cv_cur
 
 
-# ------------------------------------------------------------------ DSDE / DE-TS
+# ------------------------------------------------------------------ DE / DE-TS
 def run(p, budget=2000, hybrid=True, seed=0, NP=20, F=0.5,
         ls_every=5, ls_count=2, ls_ratio=0.5):
-    """hybrid=False -> DSDE (benchmark), hybrid=True -> DE-TS (ours).
+    """hybrid=False -> DE (our DSDE-inspired DE), hybrid=True -> DE-TS (our proposed hybrid).
     Returns the archive of feasible non-dominated solutions [(f, solution), ...]."""
     rng = np.random.default_rng(seed)
     dim = dimension(p)
@@ -472,7 +303,7 @@ def select(X, Fo, CV, sols, NP, t, T_max, eps):
 if __name__ == "__main__":
     import sys
     p = Problem(sys.argv[1] if len(sys.argv) > 1 else "data/Ca1-2,3,15.csv")
-    for name, h in [("DSDE", False), ("DE-TS", True)]:
+    for name, h in [("DE", False), ("DE-TS", True)]:
         archive = run(p, hybrid=h)
         print(name, p.name, "Pareto solutions:", len(archive))
         for f, s in sorted(archive, key=lambda a: a[0][0]):
