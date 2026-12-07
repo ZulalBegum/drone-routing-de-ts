@@ -17,7 +17,7 @@ memory-based Pareto Tabu Search. For comparison it also contains a Python port o
 | `dsde.py` | The article's **DSDE**, ported from the authors' MATLAB code; used for comparison only |
 | `experiment.py` | Benchmark experiment for DE, DE-TS and DSDE → `results/` |
 | `replicate_table6.py` | Compares our results with the DSDE solutions printed in the article's Table 6 |
-| `app.py` | Streamlit user interface: Pareto front, animated route simulation, step-by-step story, route map |
+| `app.py` | Streamlit user interface: runs DE-TS and the article's DSDE side by side (HV, Pareto front; DE optional), animated route simulation, step-by-step story, route map |
 | `simulation.py` | What every truck and drone is doing at every minute (same timing rules as `model.py`); the animation |
 | `data/` | The article's 60 benchmark instances (Ca1–Ca5), from the authors' repository |
 | `tests/` | Model and algorithm tests |
