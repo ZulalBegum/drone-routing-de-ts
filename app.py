@@ -5,13 +5,16 @@ import os
 import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
+import streamlit.components.v1 as components
 
 from model import Problem, details
 import hybrid
 import dsde
+import simulation
 
 COLORS = {"DE": "tab:green", "DE-TS": "tab:blue", "DSDE (article)": "tab:red"}
 
+st.set_page_config(page_title="Truck-drone routing", layout="wide")
 st.title("Two-Echelon Truck–Drone Routing: DE + Tabu Search")
 
 # ---------------- 1) INPUTS (sidebar)
@@ -69,23 +72,32 @@ choice = st.selectbox("Pareto solution", range(len(archive)), format_func=lambda
 f, solution = archive[choice]
 info = details(p, solution)
 
-# ---------------- 5) ROUTE MAP
-fig, ax = plt.subplots(figsize=(7, 7))
-for d, order in info["truck_routes"]:                                   # 1st echelon: trucks
-    pts = np.vstack([p.depots[d], p.sats[order], p.depots[d]])
-    ax.plot(pts[:, 0], pts[:, 1], "k--", lw=2, alpha=0.6)
-for k, dr in enumerate(info["drones"]):                                 # 2nd echelon: drones
-    pts = np.vstack([p.sats[dr["sat"]], p.customers[dr["route"]], p.sats[dr["end_sat"]]])
-    ax.plot(pts[:, 0], pts[:, 1], color=plt.cm.tab20(k % 20), lw=1.3)
-ax.scatter(*p.depots.T, marker="^", s=150, color="tab:red", label="depot", zorder=4)
-ax.scatter(*p.sats.T, marker="s", s=110, color="black", label="satellite", zorder=4)
-ax.scatter(*p.customers[~p.pickup].T, s=30, color="tab:blue", label="delivery customer", zorder=3)
-ax.scatter(*p.customers[p.pickup].T, s=30, color="tab:orange", label="pickup customer", zorder=3)
-ax.set_aspect("equal")
-ax.set_xlabel("km"); ax.set_ylabel("km")
-ax.legend(loc="best", fontsize=8)
-st.pyplot(fig)
-st.caption(f"Dashed black: truck route(s), {info['truck_km']:.2f} km. Coloured lines: drone trips.")
+# ---------------- 5) ROUTES: animated simulation, step-by-step story, static map
+tab_sim, tab_steps, tab_map = st.tabs(["Simulation", "Step by step", "Route map"])
+with tab_map:
+    fig, ax = plt.subplots(figsize=(7, 7))
+    for d, order in info["truck_routes"]:                                   # 1st echelon: trucks
+        pts = np.vstack([p.depots[d], p.sats[order], p.depots[d]])
+        ax.plot(pts[:, 0], pts[:, 1], "k--", lw=2, alpha=0.6)
+    for k, dr in enumerate(info["drones"]):                                 # 2nd echelon: drones
+        pts = np.vstack([p.sats[dr["sat"]], p.customers[dr["route"]], p.sats[dr["end_sat"]]])
+        ax.plot(pts[:, 0], pts[:, 1], color=plt.cm.tab20(k % 20), lw=1.3)
+    ax.scatter(*p.depots.T, marker="^", s=150, color="tab:red", label="depot", zorder=4)
+    ax.scatter(*p.sats.T, marker="s", s=110, color="black", label="satellite", zorder=4)
+    ax.scatter(*p.customers[~p.pickup].T, s=30, color="tab:blue", label="delivery customer", zorder=3)
+    ax.scatter(*p.customers[p.pickup].T, s=30, color="tab:orange", label="pickup customer", zorder=3)
+    ax.set_aspect("equal")
+    ax.set_xlabel("km"); ax.set_ylabel("km")
+    ax.legend(loc="best", fontsize=8)
+    st.pyplot(fig)
+    st.caption(f"Dashed black: truck route(s), {info['truck_km']:.2f} km. Coloured lines: drone trips.")
+with tab_sim:
+    components.html(simulation.html(p, solution), height=700)
+with tab_steps:
+    st.write("The whole solution as a story, minute by minute.")
+    story = [{"time": simulation.clock(t), "vehicle": v, "what happens": txt}
+             for t, v, txt in simulation.events(p, simulation.timeline(p, solution))]
+    st.dataframe(story, hide_index=True, use_container_width=True, height=400)
 
 # ---------------- 6) ROUTE TABLE
 rows = []

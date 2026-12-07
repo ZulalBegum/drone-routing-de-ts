@@ -80,3 +80,17 @@ def test_tabu_search_improves_or_keeps_the_archive():
     for f, sol in archive:
         g, cv = evaluate(p, sol)
         assert cv == 0 and np.allclose(f, g)
+
+
+def test_simulation_matches_model():
+    """The animation's timing gives the same drone energy as the model, and every customer is served in time."""
+    import simulation
+    from model import drone_trip, truck_routes, delivery_loads
+    p = Problem("data/Ca2-3,5,30.csv")
+    for f, sol in hybrid.run(p, budget=400, hybrid=True, seed=0):
+        tl = simulation.timeline(p, sol)
+        ready = truck_routes(p, delivery_loads(p, sol))[2]
+        for (sat, route), d in zip(sol, tl["drones"]):
+            assert abs(drone_trip(p, sat, route, ready[sat])[0] - d["energy"]) < 1e-6
+        assert sorted(tl["served"]) == list(range(p.n))
+        assert all(arrive <= p.l[c] + 1e-6 for c, (arrive, _) in tl["served"].items())
