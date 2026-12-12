@@ -205,8 +205,18 @@ def tabu_search(p, start, archive, counter, rng, iterations=10, n_neighbors=15):
 
 
 # ------------------------------------------------------------------ DE / DE-TS
+# Share of the evaluation budget the Tabu Search may use, by number of customers (between the listed
+# sizes it is interpolated). Chosen by experiment on separate tuning instances (tune_tabu_share.py).
+TABU_SHARE = {15: 0.3, 30: 0.2, 50: 0.1, 100: 0.05}
+
+
+def tabu_share(n):
+    sizes = sorted(TABU_SHARE)
+    return float(np.interp(n, sizes, [TABU_SHARE[k] for k in sizes]))
+
+
 def run(p, budget=2000, hybrid=True, seed=0, NP=20, F=0.5,
-        ls_every=5, ls_count=2, ls_ratio=0.5):
+        ls_every=5, ls_count=2, ls_ratio=None):
     """hybrid=False -> DE (our DSDE-inspired DE), hybrid=True -> DE-TS (our proposed hybrid).
     Returns the archive of feasible non-dominated solutions [(f, solution), ...]."""
     rng = np.random.default_rng(seed)
@@ -214,6 +224,7 @@ def run(p, budget=2000, hybrid=True, seed=0, NP=20, F=0.5,
     counter = [budget]
     T_max = budget // NP
     archive, tabu_used = [], 0
+    share = tabu_share(p.n) if ls_ratio is None else ls_ratio
 
     def evaluate_all(X):
         sols = [decode(p, x) for x in X]
@@ -250,7 +261,11 @@ def run(p, budget=2000, hybrid=True, seed=0, NP=20, F=0.5,
                                  sols + newS, NP, t, T_max, eps)
 
         # --- HYBRID: Pareto Tabu Search on archive extremes (+ random), Lamarckian re-injection
-        if hybrid and t % ls_every == 0 and tabu_used <= ls_ratio * (budget - counter[0]):
+        # Tabu may use at most `share` of the evaluations spent so far: tabu_used + a <= share * (spent + a)
+        allow = 0.0
+        if hybrid and share > 0 and t % ls_every == 0:
+            allow = (share * (budget - counter[0]) - tabu_used) / (1 - share) if share < 1 else counter[0]
+        if allow >= 15:                                       # at least one Tabu iteration (15 neighbours)
             if archive:
                 Fa = np.array([f for f, _ in archive])
                 picks = {int(np.argmin(Fa[:, 0])), int(np.argmin(Fa[:, 1]))}
@@ -260,9 +275,15 @@ def run(p, budget=2000, hybrid=True, seed=0, NP=20, F=0.5,
             else:
                 starts = [sols[int(np.argmin(CV))]]
             for st in starts:
-                before = counter[0]
-                cur, f, cv = tabu_search(p, st, archive, counter, rng)
-                tabu_used += before - counter[0]
+                sub = [int(min(counter[0], allow))]             # this call's evaluation allowance
+                if sub[0] < 15:
+                    break
+                before = sub[0]
+                cur, f, cv = tabu_search(p, st, archive, sub, rng)
+                used = before - sub[0]
+                counter[0] -= used
+                tabu_used += used
+                allow -= used
                 worst = int(np.lexsort((Fo.sum(axis=1), CV))[-1])
                 X[worst], Fo[worst], CV[worst], sols[worst] = encode(p, cur, rng), f, cv, cur
     return archive

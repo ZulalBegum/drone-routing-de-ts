@@ -16,7 +16,7 @@ import simulation
 COLORS = {"DE": "tab:green", "DE-TS": "tab:blue", "DSDE (article)": "tab:red"}
 
 st.set_page_config(page_title="Truck-drone routing", layout="wide")
-st.title("Two-Echelon Truck–Drone Routing: our DE-TS vs. the article's DSDE")
+st.title("Two-Echelon Truck–Drone Routing: the article's DSDE vs. our DE and DE-TS")
 
 # ---------------- 1) INPUTS (sidebar)
 with st.sidebar:
@@ -25,19 +25,18 @@ with st.sidebar:
     instance = st.selectbox("Instance (article benchmark)", names, index=names.index("Ca1-2,3,15"))
     budget = st.slider("Evaluation budget", 500, 5000, 2000, step=500)
     seed = st.number_input("Seed", value=0)
-    with_de = st.checkbox("Also run our DE without Tabu Search", value=False)
-    st.caption("DE-TS = our DE + Tabu Search (proposed). DSDE = the article's algorithm. "
-               "On 100-customer instances a run takes about 1.5 minutes.")
+    st.caption("Three algorithms run on the same instance, budget and seed: DSDE = the article's algorithm, "
+               "DE = our DSDE-inspired DE, DE-TS = our DE + Tabu Search (proposed). "
+               "On 100-customer instances a run takes about 2.5 minutes.")
     start = st.button("Run")
 
 # ---------------- 2) RUN
 if start:
     p = Problem(f"data/{instance}.csv")
     results = {}
-    algorithms = {"DE-TS": lambda: hybrid.run(p, budget=budget, hybrid=True, seed=int(seed)),   # proposed
-                  "DSDE (article)": lambda: dsde.run(p, budget=budget, seed=int(seed))}      # article
-    if with_de:
-        algorithms["DE"] = lambda: hybrid.run(p, budget=budget, hybrid=False, seed=int(seed))
+    algorithms = {"DSDE (article)": lambda: dsde.run(p, budget=budget, seed=int(seed)),       # article
+                  "DE": lambda: hybrid.run(p, budget=budget, hybrid=False, seed=int(seed)),      # our DE
+                  "DE-TS": lambda: hybrid.run(p, budget=budget, hybrid=True, seed=int(seed))}    # proposed
     results, seconds = {}, {}
     with st.spinner("Running..."):
         for name, run in algorithms.items():
@@ -68,25 +67,39 @@ if fronts:
         col.caption(f"{len(results[name])} Pareto solutions, {seconds.get(name, 0):.1f} s")
     st.caption("HV (hypervolume) = how much of the objective space the Pareto front covers; higher is better.")
 
-# ---------------- 4) PARETO PLOT
+# ---------------- 4) PARETO PLOT: one line per algorithm (lower-left = better)
+STYLE = {"DSDE (article)": dict(ls="--", marker="s", mfc="white", ms=10, lw=2.5),   # dashed, hollow squares
+         "DE": dict(ls=":", marker="^", ms=8, lw=2),
+         "DE-TS": dict(ls="-", marker="o", ms=6, lw=2)}                              # solid, filled circles
 fig, ax = plt.subplots(figsize=(7, 4))
-SIZE = {"DSDE (article)": 120, "DE": 70, "DE-TS": 35}      # smaller markers on top: shared points stay visible
 for name in ["DSDE (article)", "DE", "DE-TS"]:
     archive = results.get(name)
     if not archive:
         continue
-    F = np.array(sorted(f.tolist() for f, _ in archive))
-    ax.step(F[:, 0], F[:, 1], where="post", color=COLORS[name], alpha=0.4)
-    ax.scatter(F[:, 0], F[:, 1], s=SIZE[name], color=COLORS[name], label=f"{name} ({len(F)} solutions)")
-ax.set_xlabel("f1 - dispatch cost ($)")
+    pts = sorted((f.tolist(), len(sol)) for f, sol in archive)
+    F = np.array([f for f, _ in pts])
+    ax.plot(F[:, 0], F[:, 1], color=COLORS[name], label=f"{name}: {len(F)} solutions", **STYLE[name])
+    if name != "DE":
+        for (f1, f2), drones in pts:                                   # number of drones next to each point
+            if name != "DE-TS" and any(np.allclose([f1, f2], g) for g, _ in results.get("DE-TS", [])):
+                continue                                               # same plan as DE-TS: label it once
+            ax.annotate(f"{drones} drones", (f1, f2), textcoords="offset points", fontsize=7,
+                        xytext=(6, 6) if name == "DE-TS" else (6, -12), color=COLORS[name])
+ax.set_xlabel("f1 - dispatch cost ($)   (more drones -> right)")
 ax.set_ylabel("f2 - operational cost ($)")
-ax.legend()
+ax.set_title("Pareto fronts: lower and further left is better", fontsize=10)
+ax.margins(x=0.15, y=0.15)
+ax.legend(fontsize=8)
 plot_col, _ = st.columns([3, 2])
 plot_col.pyplot(fig)
+st.caption("Each point is one complete route plan. A line connects the plans one algorithm found: "
+           "from few drones (cheap to set up, more energy) on the left to many drones (less energy) on the right. "
+           "Red = article's DSDE, green = our DE, blue = our DE-TS. Where a line lies lower, that algorithm "
+           "found a cheaper plan with the same number of drones.")
 
 # ---------------- 5) SOLUTION SELECTION
 st.subheader("Solution details")
-algo = st.selectbox("Algorithm", [a for a in ["DE-TS", "DSDE (article)", "DE"] if a in results])
+algo = st.selectbox("Algorithm", [a for a in ["DE-TS", "DE", "DSDE (article)"] if a in results])
 archive = sorted(results[algo], key=lambda a: a[0][0])
 if not archive:
     st.warning(f"{algo} found no feasible solution in this run. Try another seed or a larger budget.")

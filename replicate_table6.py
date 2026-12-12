@@ -58,24 +58,25 @@ def combined(out, name, alg):
 
 if __name__ == "__main__":
     out = pickle.load(open("results/fronts.pkl", "rb"))
-    rows, tot = [], {"DSDE": 0, "DE": 0}
+    rows = []
     total = {15: 0, 30: 0}
-    reached = {(a, n): 0 for a in ("DSDE", "DE") for n in (15, 30)}
+    reached = {(a, n): 0 for a in ("DSDE", "DE", "DE-TS") for n in (15, 30)}
     for name, paper in TABLE6.items():
         n = int(name.split(",")[-1])
         total[n] += len(paper)
         row = [name, "; ".join(f"[{a},{b}]" for a, b in paper)]
-        for alg in ("DSDE", "DE"):
+        for alg in ("DSDE", "DE", "DE-TS"):
             ours = combined(out, name, alg)
             hit = sum(any(np.all(o <= np.array(pp) + 1e-9) for o in ours) for pp in paper)
             reached[(alg, n)] += hit
             row += ["; ".join(f"[{a:.1f},{b:.1f}]" for a, b in ours), f"{hit}/{len(paper)}"]
         rows.append(row)
     with open("results/table6_comparison.csv", "w") as f:
-        f.write("instance,article_DSDE,our_DSDE_port,reached_by_DSDE_port,our_DE,reached_by_DE\n")
+        f.write("instance,article_DSDE,our_DSDE_port,reached_by_DSDE_port,our_DE,reached_by_DE,"
+                "our_DE-TS,reached_by_DE-TS\n")
         for r in rows:
             f.write(",".join(f'"{v}"' for v in r) + "\n")
     print("Article Table 6 points reached or beaten (8 runs, values rounded to 1 decimal)")
-    print(f"{'n':>4} {'DSDE port (dsde.py)':>20} {'our DE (hybrid.py)':>20}")
+    print(f"{'n':>4} {'DSDE port':>12} {'our DE':>12} {'our DE-TS':>12}")
     for n in (15, 30):
-        print(f"{n:>4} {reached[('DSDE', n)]:>12}/{total[n]:<7} {reached[('DE', n)]:>12}/{total[n]:<7}")
+        print(f"{n:>4}" + "".join(f"{reached[(a, n)]:>9}/{total[n]:<3}" for a in ("DSDE", "DE", "DE-TS")))

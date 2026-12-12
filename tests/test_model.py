@@ -94,3 +94,23 @@ def test_simulation_matches_model():
             assert abs(drone_trip(p, sat, route, ready[sat])[0] - d["energy"]) < 1e-6
         assert sorted(tl["served"]) == list(range(p.n))
         assert all(arrive <= p.l[c] + 1e-6 for c, (arrive, _) in tl["served"].items())
+
+
+def test_tabu_share_is_respected():
+    """The Tabu Search never uses more than its share of the budget (30 % for 15 customers)."""
+    p = Problem("data/Ca1-2,3,15.csv")
+    used = [0]
+    original = hybrid.tabu_search
+
+    def counting(p, start, archive, counter, rng, **kw):
+        before = counter[0]
+        result = original(p, start, archive, counter, rng, **kw)
+        used[0] += before - counter[0]
+        return result
+
+    hybrid.tabu_search = counting
+    try:
+        hybrid.run(p, budget=2000, hybrid=True, seed=0)
+    finally:
+        hybrid.tabu_search = original
+    assert hybrid.tabu_share(15) == 0.3 and 0 < used[0] <= 0.3 * 2000

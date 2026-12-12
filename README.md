@@ -17,9 +17,11 @@ memory-based Pareto Tabu Search. For comparison it also contains a Python port o
 | `dsde.py` | The article's **DSDE**, ported from the authors' MATLAB code; used for comparison only |
 | `experiment.py` | Benchmark experiment for DE, DE-TS and DSDE → `results/` |
 | `replicate_table6.py` | Compares our results with the DSDE solutions printed in the article's Table 6 |
+| `app.py` | Streamlit user interface: runs the article's DSDE, our DE and our DE-TS side by side (HV, Pareto fronts), animated route simulation, step-by-step story, route map |
 | `app.py` | Streamlit user interface: runs DE-TS and the article's DSDE side by side (HV, Pareto front; DE optional), animated route simulation, step-by-step story, route map |
 | `simulation.py` | What every truck and drone is doing at every minute (same timing rules as `model.py`); the animation |
 | `data/` | The article's 60 benchmark instances (Ca1–Ca5), from the authors' repository |
+| `dev/` | 12 Cb instances (same authors' second benchmark set), used only for tuning |
 | `tests/` | Model and algorithm tests |
 
 ## The problem
@@ -65,10 +67,27 @@ lowest f2):
 - **Aspiration:** a tabu move is allowed if it would enter the Pareto archive.
 - **Two objectives:** neighbours are compared with **constrained Pareto dominance**, not one weighted cost.
 - Improved routes are encoded back into random keys and replace the worst individual (Lamarckian).
-- Tabu Search uses the **same 2000-evaluation budget** (at most 50 % of it).
+- Tabu Search uses the **same 2000-evaluation budget**; its share shrinks with the problem size (below).
 
-Parameter values (Tabu: 10 iterations × 15 neighbours, every 5 generations, at most 50 % of the budget; decoder:
-`SHIFT`, `MAX_WAIT`, `MAX_BIAS`) are reasoned defaults, not tuned one by one. The decoder was developed while
+**Tabu budget share by size (tuned, `tune_tabu_share.py`).** With a fixed 50 % share, DE-TS was behind DE on
+large instances: the genotype grows with the number of customers (5 + 200 + 1 = 206 numbers for 100 customers)
+and DE needs more of the budget for its global search. We therefore tried the shares 50, 40, 30, 20, 10, 5 and
+0 % for every size, on **tuning instances that are not used in the experiments** (Cb instances for 15/30
+customers, Ca instances with 2,3 and 6,4 depots/satellites for 50/100), 4 seeds each. The rule was fixed
+before running: highest mean HV; if a larger share is within 0.005 of the best, take the larger one.
+
+| Customers | 50 % | 40 % | 30 % | 20 % | 10 % | 5 % | 0 % (= DE) | Chosen |
+|---|---|---|---|---|---|---|---|---|
+| 15  | 0.873 | 0.884 | **0.897** | 0.894 | 0.892 | 0.883 | 0.870 | **30 %** |
+| 30  | 0.912 | 0.894 | 0.921 | **0.936** | 0.920 | 0.913 | 0.906 | **20 %** |
+| 50  | 0.924 | 0.931 | 0.939 | 0.948 | **0.964** | 0.955 | 0.955 | **10 %** |
+| 100 | 0.869 | 0.866 | 0.886 | 0.913 | 0.913 | **0.924** | 0.908 | **5 %** |
+
+(mean HV on the tuning instances; other sizes are interpolated: `TABU_SHARE` in `hybrid.py`). The chosen
+setting was then run **once** on the experiment instances (Results).
+
+Other parameter values (Tabu: 10 iterations × 15 neighbours, every 5 generations; decoder: `SHIFT`,
+`MAX_WAIT`, `MAX_BIAS`) are reasoned defaults, not tuned one by one. The decoder was developed while
 looking at a few of the benchmark instances (Ca1-2,3,15, Ca1-2,3,30, Ca2-3,5,30, Ca3-6,4,15).
 
 ## The article's DSDE (`dsde.py`, for comparison)
@@ -126,31 +145,37 @@ better). "+/-/=" = number of instances where the first method is significantly b
 
 | Customers | HV DE | HV DE-TS | HV DSDE (article) | DE-TS vs DE | DE vs DSDE | DE-TS vs DSDE | Time DE / DE-TS / DSDE (s) |
 |---|---|---|---|---|---|---|---|
-| 15  | 0.893 | **0.927** | 0.504 | **4/0/11** | 14/0/1 | 14/0/1 | 1.4 / 0.7 / 3.1 |
-| 30  | **0.944** | 0.937 | 0.545 | 0/0/15 | 15/0/0 | 15/0/0 | 4.0 / 1.9 / 9.5 |
-| 50  | **0.919** | 0.869 | 0.580 | 0/1/4 | 5/0/0 | 5/0/0 | 8.9 / 3.9 / 23.2 |
-| 100 | **0.926** | 0.886 | 0.455 | 0/0/5 | 5/0/0 | 5/0/0 | 30.3 / 12.6 / 87.2 |
+| 15  | 0.870 | **0.912** | 0.481 | **7/0/8** | 14/0/1 | 14/0/1 | 1.4 / 0.8 / 3.1 |
+| 30  | 0.955 | **0.970** | 0.552 | 0/0/15 | 15/0/0 | 15/0/0 | 4.0 / 2.6 / 9.5 |
+| 50  | 0.936 | **0.941** | 0.606 | 0/0/5 | 5/0/0 | 5/0/0 | 8.9 / 7.0 / 23.2 |
+| 100 | 0.915 | **0.924** | 0.474 | 0/0/5 | 5/0/0 | 5/0/0 | 30.3 / 26.6 / 87.2 |
+
+Earlier version with a fixed 50 % Tabu share (for comparison): DE-TS vs DE 4/0/11, 0/0/15, 0/1/4, 0/0/5, and
+DE-TS behind DE in mean HV on 30–100 customers. The DE and DSDE runs are the same in both versions (HV values
+change slightly because the normalization includes all runs on an instance).
 
 **Comparison with the article's Table 6** (`replicate_table6.py`): DSDE solutions printed in the article that one
 of our solutions reaches or beats in both objectives (8 runs, rounded to 1 decimal like the article):
 
-| Customers | DSDE port (`dsde.py`) | Our DE (`hybrid.py`) |
-|---|---|---|
-| 15 | 28 / 35 | **34 / 35** |
-| 30 | 15 / 53 | **52 / 53** |
+| Customers | DSDE port (`dsde.py`) | Our DE | Our DE-TS |
+|---|---|---|---|
+| 15 | 28 / 35 | 34 / 35 | **35 / 35** |
+| 30 | 15 / 53 | **52 / 53** | **52 / 53** |
 
 **Findings**
-- **Our DE beats the article's DSDE** on 39 of 40 instances (1 tie) and reaches 86 of the 88 DSDE solutions
-  printed in the article's Table 6. Reasons: a per-customer encoding gives the search direct control of every
+- **Our DE and DE-TS beat the article's DSDE** on 39 of 40 instances (1 tie). DE reaches 86 and DE-TS 87 of the
+  88 DSDE solutions printed in the article's Table 6. Reasons: a per-customer encoding gives the search direct control of every
   assignment and visiting order (DSDE steers everything through 10 strategy weights), and routes are built with
   the real time windows and truck arrival times (DSDE's widened windows produce many solutions that turn out
   infeasible).
-- **Tabu Search helps on small instances:** DE-TS is significantly better than DE on 4 of 15 instances with
-  15 customers and never worse there – the hypothesis we started from. On 30–100 customers it is mostly not
-  significantly different (one loss on 50 customers); there the Tabu Search takes budget away from the global
-  search of DE.
-- **DE-TS is about twice as fast as DE and 4–7 times faster than DSDE**, because a Tabu move is evaluated
-  without decoding a genotype.
+- **Tabu Search helps, most on small instances:** with the size-dependent share, DE-TS is significantly better
+  than DE on 7 of 15 instances with 15 customers and never significantly worse on any of the 40 instances – the
+  hypothesis we started from. On 30–100 customers its mean HV is higher than DE's but the differences are not
+  significant. A fixed 50 % share was harmful on large instances (it took budget away from DE's global search);
+  the tuned shares (30 / 20 / 10 / 5 %) remove this.
+- **DE-TS is faster than DE** (1.8× on 15, 1.5× on 30, 1.3× on 50, 1.1× on 100 customers) and 3–4 times faster
+  than DSDE, because a Tabu move is evaluated without decoding a genotype; with less Tabu on large instances the
+  speed-up there is smaller than with the fixed 50 % share (2.4×).
 - On 15 customers our DSDE port reaches 80 % of the article's Table 6; on 30 customers only 28 % (same numbers of
   drones, operating cost about 0.1–0.3 $ higher) – see the differences listed above.
 
