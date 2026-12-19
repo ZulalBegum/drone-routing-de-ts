@@ -7,7 +7,7 @@
 # The article's own algorithm is in dsde.py (ported from the authors' code); it is used for comparison only.
 #
 # Taken from DSDE: decision-space niche constrained dominance (DSDN-CDP), dynamic constraint tolerance (epsilon),
-#                  elite-guided / elite-attracted operator, DE/rand/1 with CR = 1 and F = 0.5.
+#                  elite-guided / elite-attracted operator, DE mutation V = X_i + F (X_r1 - X_r2) ("DE/current/1") with CR = 1 and F = 0.5.
 # Different from DSDE: one key per customer for the satellite and one for the visiting order (DSDE uses 10 strategy
 #                  weights), cheapest feasible insertion with the REAL time windows and truck arrival times
 #                  (DSDE widens the windows), a gene that trades drones (f1) against energy (f2).
@@ -246,7 +246,7 @@ def run(p, budget=2000, hybrid=True, seed=0, NP=20, F=0.5,
         eps = eps0 * (1 - t / T_max) ** 2 if t < 0.8 * T_max else 0.0
         elite = X[np.lexsort((Fo.sum(axis=1), CV))[0]]
 
-        # --- offspring: DE/rand/1 (CR = 1) + elite-guided / elite-attracted hybrid operator
+        # --- offspring: V = X_i + F (X_r1 - X_r2) (base = the individual itself, CR = 1) + elite-guided / elite-attracted hybrid operator
         idx = np.array([rng.choice([j for j in range(NP) if j != i], 2, replace=False) for i in range(NP)])
         V = X + F * (X[idx[:, 0]] - X[idx[:, 1]])
         guided = rng.random(NP) < eta

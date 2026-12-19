@@ -1,5 +1,5 @@
 # Experiment on the article's benchmark instances, with the article's settings:
-# population 20, 2000 evaluations, 8 independent runs per instance (seeds 0..7).
+# population 20, 2000 evaluations, 12 independent runs per instance (seeds 0..11), as in the article.
 #
 #   DE     : our DSDE-inspired Differential Evolution            (hybrid.py, hybrid=False)
 #   DE-TS  : our DE + Pareto Tabu Search, the proposed method    (hybrid.py, hybrid=True)
@@ -29,7 +29,7 @@ from model import Problem, hypervolume
 import hybrid
 import dsde
 
-RUNS = 8
+RUNS = 12
 BUDGET = 2000
 CONFIGS = ["2,3", "3,5", "6,4"]
 INSTANCES = ([f"Ca{k}-{c},15" for k in range(1, 6) for c in CONFIGS] +     # all 15 small instances

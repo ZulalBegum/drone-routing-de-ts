@@ -405,8 +405,9 @@ def archive_update(X, F, C, S, N, rng):
 
 # ================================================================== DSDE main loop (DSDE.m)
 class DSDE:
-    def __init__(self, p, budget=2000, N=20, seed=0):
+    def __init__(self, p, budget=2000, N=20, seed=0, update_time=True):
         self.p, self.maxFE, self.N = p, budget, N
+        self.update_time = update_time      # DSDE.m lines 67-68: commented out in the published code, enabled here
         self.rng = np.random.default_rng(seed)
         self.dec = Decoder(p)
         self.FE = 0
@@ -453,6 +454,21 @@ class DSDE:
         self.FE += n
         return X, F, C, S
 
+    def update_time_cv(self, S, C):
+        """DSDE.m Update_time (lines 108-118): the windows change every generation, so the lateness of the stored
+        routes is recomputed with the current windows; if it is above epsilon (always 0 in the code) con(4) and
+        con(5) are replaced. Objectives are not touched and no evaluation is counted (the code calls
+        time_violate directly). The published code defines this function but its calls are commented out."""
+        e, l, _ = self.windows()
+        e, l = e.tolist(), l.tolist()
+        C = C.copy()
+        for i, sol in enumerate(S):
+            new = evaluate_parts(self.p, sol, e, l)[4]
+            if new > 0:
+                C[i, 4] = C[i, 4] - C[i, 3] + new
+                C[i, 3] = new
+        return C
+
     def env_selection(self, X, F, C, S, R, W, zmin):
         N, rng = self.N, self.rng
         if self.FE > 0.8 * self.maxFE:
@@ -476,8 +492,8 @@ class DSDE:
         return X[k], F[k], C[k], [S[i] for i in k]
 
     def run(self, hook=None):
-        """Returns the feasible non-dominated solutions (checked with the real time windows) of the
-        final population and the archive: [(f, solution), ...]. `hook` is used by de_ts.py."""
+        """Returns the non-dominated members of the final population (what the authors' code outputs) that are
+        feasible under the ORIGINAL constraints: [(f, solution), ...]. `hook` is for analysis."""
         p, N, rng = self.p, self.N, self.rng
         X, F, C, S = self.evaluation(rng.random((N, D)))
         AX, AF, AC, AS = archive_update(X, F, C, S, N, rng)
@@ -487,8 +503,7 @@ class DSDE:
         W = uniform_points(N)
         zmin = F.min(axis=0)
         gen = 0
-        reserve = 2 * N                     # final re-decoding of population + archive with real windows
-        while self.FE + N <= self.maxFE - reserve:
+        while self.FE + N <= self.maxFE:
             gen += 1
             cv = np.maximum(0, C).sum(axis=1)
             pool = tournament(cv, N, rng)
@@ -499,6 +514,9 @@ class DSDE:
             zmin = np.minimum(zmin, Fo.min(axis=0))
             with np.errstate(divide="ignore", invalid="ignore"):
                 R = D ** (1 / 3) * (1 - np.exp(-((self.FE / N - mu) ** 2) / np.float64(2 * sigma ** 2)))
+            if self.update_time:                       # DSDE.m lines 67-68
+                C = self.update_time_cv(S, C)
+                AC = self.update_time_cv(AS, AC.reshape(-1, 5))
             X, F, C, S = self.env_selection(np.vstack([X, Xo]), np.vstack([F, Fo]), np.vstack([C, Co]),
                                             S + So, R, W, zmin)
             AX, AF, AC, AS = archive_update(np.vstack([AX.reshape(-1, D), X, Xo]),
@@ -513,30 +531,25 @@ class DSDE:
                 sigma = np.floor(abs(mu - self.FE / N) / 3)
                 is_cov = True
             if hook is not None:
-                hook(self, gen, (F, C, S), (AF, AS), reserve)
-        return self.final_result(X, AX)
+                hook(self, gen, (F, C, S), (AF, AS))
+        return self.final_result(F, S)
 
-    def final_result(self, X, AX):
-        """Population members evaluated while the windows were relaxed keep their old (too optimistic)
-        objective values in the authors' code. To report only truly feasible solutions, the genotypes of the
-        final population and archive are decoded once more with the REAL time windows (counted in the budget)."""
-        p = self.p
-        sat_ready = lambda trips: truck_routes(p, delivery_loads(p, trips))[2]
+    def final_result(self, F, S):
+        """The authors' code outputs the final population with its STORED objective values. We keep that and
+        only drop the (rare) plans that are still late or over the battery under the original constraints;
+        nothing is decoded again and no evaluation is spent."""
         result = []
-        e, l = p.e.tolist(), p.l.tolist()
-        for x in list(X) + list(AX.reshape(-1, D)):
-            sol = self.dec.decode(x, e, l, sat_ready)
-            self.FE += 1
-            f, cv = evaluate(p, sol)
-            add_to_archive(result, f, sol, cv)
-        for f, sol in getattr(self, "extra", []):             # solutions found by Tabu Search (de_ts.py)
-            add_to_archive(result, f, sol, 0.0)
+        for f, sol in zip(F, S):
+            real_f, cv = evaluate(self.p, sol)
+            if cv <= 1e-9:
+                add_to_archive(result, np.array(real_f), sol, 0.0)
         return result
 
 
-def run(p, budget=2000, seed=0, N=20):
-    """Article's DSDE. Returns [(f, solution), ...] (feasible, non-dominated)."""
-    return DSDE(p, budget=budget, N=N, seed=seed).run()
+def run(p, budget=2000, seed=0, N=20, update_time=True):
+    """Article's DSDE. Returns [(f, solution), ...] (feasible, non-dominated).
+    update_time=False gives the published code exactly as it is (its Update_time calls commented out)."""
+    return DSDE(p, budget=budget, N=N, seed=seed, update_time=update_time).run()
 
 
 if __name__ == "__main__":

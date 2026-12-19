@@ -1,5 +1,5 @@
 # Comparison with the article's Table 6 (15- and 30-customer instances): the DSDE solutions printed in the article
-# vs what our DSDE port (dsde.py) and our DE (hybrid.py, hybrid=False) find in 8 runs each.
+# vs what our DSDE port (dsde.py) and our DE (hybrid.py, hybrid=False) find in 12 runs each.
 # Both sides are rounded to 1 decimal, as in the article. A paper point counts as "reached" if one of our
 # solutions is at least as good in both objectives.
 #
@@ -13,7 +13,7 @@ import pickle
 
 import numpy as np
 
-RUNS = 8
+RUNS = 12
 TABLE6 = {   # article, Table 6, column ND_solutions_DSDE: [f1, f2]
     "Ca1-2,3,15": [[25.9, 1.6], [29.3, 1.6]],
     "Ca1-3,5,15": [[29.3, 1.6], [32.7, 1.5]],
@@ -76,7 +76,7 @@ if __name__ == "__main__":
                 "our_DE-TS,reached_by_DE-TS\n")
         for r in rows:
             f.write(",".join(f'"{v}"' for v in r) + "\n")
-    print("Article Table 6 points reached or beaten (8 runs, values rounded to 1 decimal)")
+    print("Article Table 6 points reached or beaten (12 runs, values rounded to 1 decimal)")
     print(f"{'n':>4} {'DSDE port':>12} {'our DE':>12} {'our DE-TS':>12}")
     for n in (15, 30):
         print(f"{n:>4}" + "".join(f"{reached[(a, n)]:>9}/{total[n]:<3}" for a in ("DSDE", "DE", "DE-TS")))

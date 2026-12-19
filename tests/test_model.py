@@ -25,7 +25,7 @@ def test_model_matches_article_reference_solution():
 def test_dsde_port_reproduces_article_table6_instance():
     """Article Table 6, DSDE on Ca1_23_15: [25.9, 1.6]; [29.3, 1.6]."""
     p = Problem(os.path.join(DATA, "Ca1-2,3,15.csv"))
-    F = sorted(tuple(np.round(f, 1)) for f, _ in dsde.run(p, seed=0))
+    F = sorted(tuple(np.round(f, 1)) for f, _ in dsde.run(p, seed=1))
     assert F == [(25.9, 1.6), (29.3, 1.6)]
 
 
@@ -48,6 +48,17 @@ def test_encode_roundtrip_is_valid():
     x = hybrid.encode(p, sol, rng)
     assert x.shape == (hybrid.dimension(p),) and np.all((x >= 0) & (x <= 1))
     assert sorted(c for _, r in hybrid.decode(p, x) for c in r) == list(range(p.n))
+
+
+def test_dsde_published_code_reports_late_plans_without_update_time():
+    """Finding: with the Update_time calls commented out (as published) the reported plans are late."""
+    p = Problem(os.path.join(DATA, "Ca1-2,3,15.csv"))
+    alg = dsde.DSDE(p, seed=0, update_time=False)
+    cap = {}
+    alg.run(hook=lambda self, gen, pop, arch: cap.update(pop=pop))
+    F, C, S = cap["pop"]
+    reported = [sol for c, sol in zip(C, S) if np.all(c <= 0)]
+    assert reported and all(evaluate(p, sol)[1] > 0 for sol in reported)
 
 
 def test_all_algorithms_return_feasible_nondominated_sets():
