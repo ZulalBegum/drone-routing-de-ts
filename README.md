@@ -16,7 +16,7 @@ memory-based Pareto Tabu Search. For comparison it also contains a Python port o
 | `hybrid.py` | **Our method.** `run(p, hybrid=False)` = **DE** (our DSDE-inspired DE), `run(p, hybrid=True)` = **DE-TS** (DE + Pareto Tabu Search, the proposed method) |
 | `dsde.py` | The article's **DSDE**, ported from the authors' MATLAB code; used for comparison only |
 | `experiment.py` | Benchmark experiment for DE, DE-TS and DSDE → `results/` |
-| `results/published_dsde.csv` | The authors' published DSDE results (best plans of each of their runs), shown in the user interface |
+| `results/published_dsde.csv` | The authors' published DSDE results (best plans of each of their runs) |
 | `replicate_table6.py` | Compares our results with the DSDE solutions printed in the article's Table 6 |
 | `app.py` | Streamlit user interface: runs the article's DSDE, our DE and our DE-TS side by side (HV, Pareto fronts), animated route simulation, step-by-step story, route map |
 | `simulation.py` | What every truck and drone is doing at every minute (same timing rules as `model.py`); the animation |
@@ -213,8 +213,7 @@ Per-instance numbers: `results/instances.csv`; every run: `results/runs.csv`; Ta
 results (https://github.com/Yu970623/DSDE-2EVRPLDTW, folder `Data/DSDE`, 60 instances × 12 runs): the feasible,
 non-dominated plans of the final population of every run, with f1, f2 and the plan itself
 (`satellite:customer-customer-…|…`, 0-based). Every one of these 14 221 plans gives exactly the same f1 and f2 in our
-model (`model.py`) and is feasible. The user interface shows them as grey diamonds (best plans over the 12 runs)
-and the article's Table 6 points as black stars. For 50 and 100 customers the article gives no solution points:
+model (`model.py`) and is feasible. For 50 and 100 customers the article gives no solution points:
 only HV values per instance (Table A.11) and averages (Table 7). Those HV values are normalized over the
 article's six algorithms, so they cannot be compared with ours; the article's average DSDE runtimes are
 33.7 / 108.0 / 262.0 / 1189.2 s for 15 / 30 / 50 / 100 customers (MATLAB).
